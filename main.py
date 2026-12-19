@@ -1,72 +1,67 @@
-from fastapi import FastAPI, Depends
-from Schemas import crawler_req
-from sneak.handler import call_everything
-from sneak.search_engine import search
-from sqlalchemy.orm import  Session
-from sneak.search_engine import cache , autocomp # literally imported a object
-from sneak.handler import bk
 import time
-import Models
-import database
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI
+from sqlalchemy.orm import Session
+
+from sneak.database import Base, SessionLocal, engine, get_db
+from sneak.pipeline import run_pipeline
+from sneak.schemas import CrawlRequest
+from sneak.search.engine import search_engine
 
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        search_engine.reload(db)
+    yield
 
 
-Models.Base.metadata.create_all(bind=database.engine)
+app = FastAPI(title="SNEAK Search Engine", lifespan=lifespan)
 
 
-@app.post('/dev/crawler')
-
-def get_crawler(request : crawler_req , db : Session = Depends(database.get_db)):
-    call_everything(request.url , request.depth , db)
-    return ("Successful")
+@app.post("/dev/crawler")
+def crawl_site(request: CrawlRequest, db: Session = Depends(get_db)):
+    summary = run_pipeline(request.url, request.depth, db)
+    return {"status": "success", **summary}
 
 
 @app.get("/search")
-def searchx(query: str , db : Session = Depends(database.get_db)):
-    results = search(query , db)
-    # return {
-    #     "query": query,
-    #     "results": [
-    #         {"doc_id": doc_id, "score": score}
-    #         for doc_id, score in results
-    #     ]
-    # }
-    return results
+def search_documents(query: str, db: Session = Depends(get_db)):
+    return search_engine.search(query, db)
 
 
 @app.get("/cache/stats")
-def cache_stats():
-    return cache.stats()
+def get_cache_stats():
+    return search_engine.cache.stats()
 
 
 @app.get("/autocomplete")
-def func(query : str):
-    return autocomp.search(query)
+def get_autocomplete(query: str):
+    return search_engine.suggest(query)
+
 
 @app.get("/spellcorrect")
-def func(query : str):
-    return bk.search(query , 4)
+def get_spell_correction(query: str):
+    return search_engine.spell_correct(query)
 
 
 @app.get("/benchmark")
-def benchmark(query:str):
+def benchmark_query(query: str, db: Session = Depends(get_db)):
+    normalized = query.strip()
+    search_engine.cache.cache.pop(normalized, None)
 
     start = time.perf_counter()
-    search(query)
-    first = time.perf_counter()-start
+    search_engine.search(normalized, db, record_history=False)
+    cold_ms = (time.perf_counter() - start) * 1000
 
     start = time.perf_counter()
-    search(query)
-    second = time.perf_counter()-start
+    search_engine.search(normalized, db, record_history=False)
+    warm_ms = (time.perf_counter() - start) * 1000
 
     return {
-        "without_cache_ms": first*1000,
-        "with_cache_ms": second*1000
+        "query": normalized,
+        "without_cache_ms": cold_ms,
+        "with_cache_ms": warm_ms,
     }
-
-
-# seed_url = "https://books.toscrape.com/"
-# depth = 1
-
