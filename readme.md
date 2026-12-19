@@ -29,7 +29,6 @@ This document is both the project overview and the **complete implementation man
 8. [Dataset & Benchmarks](#8-dataset--benchmarks)
 9. [Running Locally](#9-running-locally)
 10. [Design Trade-offs & Known Limitations](#10-design-trade-offs--known-limitations)
-11. [Future Improvements](#11-future-improvements)
 
 ---
 
@@ -527,19 +526,6 @@ Understanding these deliberate simplifications helps you know when to evolve the
 
 ---
 
-## 11. Future Improvements
-
-- BM25 ranking as an alternative to normalized TF-IDF
-- Delta + Variable Byte (VByte) encoding for `postings.bin`
-- Snippet generation with highlighted query terms
-- Parentheses support in Boolean queries
-- Wildcard queries (permuterm / k-gram index)
-- Incremental index updates without rebuilding all postings
-- Concurrent async crawling (`httpx` / `asyncio`) with `robots.txt` & politeness delays
-- Persisting query history in SQLite instead of rewriting `query_history.json` on each search
-- Automated `pytest` test suite
-
----
 
 ## License
 
