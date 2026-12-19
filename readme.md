@@ -1,6 +1,6 @@
 # 🔎 SNEAK — Lightweight Search Engine from Scratch
 
-SNEAK is an end-to-end Information Retrieval engine built from scratch in Python using **FastAPI**, **SQLAlchemy / SQLite**, **BeautifulSoup (`lxml`)**, and **NLTK (`PorterStemmer`)**. It implements every layer of a classical search engine—web crawling, HTML cleaning, tokenization & stemming, a binary positional inverted index, Boolean and exact-phrase retrieval, hybrid TF-IDF + PageRank ranking, an LRU query cache, a frequency-ranked autocomplete trie, and a BK-tree spell corrector—with minimal, readable code and zero search-framework dependencies.
+SNEAK is an end-to-end Information Retrieval engine built from scratch in Python for learning search engine internals—using **FastAPI**, **SQLAlchemy / SQLite**, **BeautifulSoup (`lxml`)**, and **NLTK (`PorterStemmer`)**. It implements every layer of a classical search engine—web crawling, HTML cleaning, tokenization & stemming, a binary positional inverted index, Boolean and exact-phrase retrieval, hybrid TF-IDF + PageRank ranking, an LRU query cache, a frequency-ranked autocomplete trie, a BK-tree spell corrector, a minimal single-file web UI, and a full reset flow—with minimal, readable code and zero search-framework dependencies.
 
 This document is both the project overview and the **complete implementation manual**: every module, data structure, algorithm, wire format, API contract, invariant, and design trade-off is explained so you can navigate, debug, or extend any part of the codebase confidently.
 
@@ -46,6 +46,8 @@ This document is both the project overview and the **complete implementation man
 - **LRU Query Cache** backed by `OrderedDict` with hit/miss/eviction telemetry and identical response shapes on cold and warm requests.
 - **Query Autocomplete** via a frequency-ranked prefix trie returning up to `k = 4` suggestions, persisted in `data/query_history.json` and preloaded at startup.
 - **Spell Correction** via a Levenshtein BK-tree indexed over the **unstemmed** corpus vocabulary (so corrections return real words like `"ability"` and `"science"`, not stems).
+- **Minimal Web UI** (`static/index.html`) served directly by FastAPI at `GET /` with autocomplete dropdown, zero-result "Did you mean" suggestions, and built-in tools.
+- **Full Reset Endpoint** (`POST /dev/reset`) that clears the SQLite database, generated files in `data/`, LRU cache, autocomplete trie, and BK-tree in one call.
 - **FastAPI Service & Benchmark Suite** (`GET /benchmark` and CLI `benchmark.py`).
 
 ---
@@ -106,6 +108,8 @@ SNEAK/
 ├── requirements.txt               # requests, bs4, lxml, nltk, fastapi, uvicorn, sqlalchemy
 ├── readme.md                      # This document
 ├── .gitignore                     # Ignores data/, sneak_venv/, caches, legacy filenames
+├── static/
+│   └── index.html                 # Minimal single-file frontend served at GET /
 ├── data/                          # Git-ignored runtime artifacts (created automatically)
 │   ├── app.db                     # SQLite database (WebPages table)
 │   ├── index.json                 # Stemmed term → byte offset in postings.bin
@@ -119,7 +123,7 @@ SNEAK/
     ├── database.py                # SQLAlchemy engine, SessionLocal, shared Base, get_db()
     ├── models.py                  # WebPage ORM model (__tablename__ = "WebPages")
     ├── schemas.py                 # CrawlRequest Pydantic model
-    ├── pipeline.py                # run_pipeline(url, depth, db)
+    ├── pipeline.py                # run_pipeline(url, depth, db) & reset_all(db)
     ├── crawler/
     │   ├── __init__.py
     │   ├── spider.py              # BFS crawler with upsert & metadata merging
@@ -404,12 +408,28 @@ Interactive OpenAPI docs are available automatically at `http://127.0.0.1:8000/d
 
 | Method | Endpoint | Input | Response |
 |---|---|---|---|
+| `GET` | `/` | — | Minimal HTML/JS frontend ([static/index.html](static/index.html)) |
 | `POST` | `/dev/crawler` | JSON body `{"url": str, "depth": int >= 1}` | `{"status": "success", "documents": int, "terms": int}` |
+| `POST` | `/dev/reset` | — | `{"status": "reset", "deleted_documents": int}` |
 | `GET` | `/search` | `?query=<str>` | `[{"doc_id", "title", "url", "score", "body"}, ...]` |
 | `GET` | `/cache/stats` | — | `{"hits", "misses", "hit_rate", "evictions", "cached_queries"}` |
 | `GET` | `/autocomplete` | `?query=<str>` | `list[str]` (up to 4 suggestions) |
 | `GET` | `/spellcorrect` | `?query=<str>` | `list[str]` (up to 5 unstemmed words within distance 4) |
 | `GET` | `/benchmark` | `?query=<str>` | `{"query", "without_cache_ms", "with_cache_ms"}` |
+
+### Reset Behavior (`POST /dev/reset`)
+Implemented by `reset_all(db)` in [sneak/pipeline.py](sneak/pipeline.py):
+1. Deletes all rows from `WebPages` in `data/app.db` and commits.
+2. Deletes `index.json`, `postings.bin`, `metadata.json`, `url_to_docid.json`, and `query_history.json` (`missing_ok=True`).
+3. Calls `search_engine.reload(db)`, clearing the in-memory index, metadata, `Autocomplete` trie, `BKTree`, and `LRUCache` (including hit/miss/eviction counters).
+
+### Persistence Summary
+
+| Component | Volatile? | In-Memory Structure | On-Disk Backing |
+|---|---|---|---|
+| **LRU Cache** | Yes | `OrderedDict[str, list[dict]]` | None (cleared on restart, crawl, or reset) |
+| **Autocomplete** | No | Prefix `Trie` (`top_k = 4`) | `data/query_history.json` (reloaded on startup) |
+| **Spell Correction** | No | `BKTree` (unstemmed words) | Rebuilt on startup & after crawl from `data/app.db` |
 
 ### Example Requests
 
@@ -425,11 +445,12 @@ curl "http://127.0.0.1:8000/search?query=science%20and%20history"
 curl "http://127.0.0.1:8000/search?query=NOT%20science"
 curl "http://127.0.0.1:8000/search?query=%22books%20to%20scrape%22"
 
-# Suggestions & diagnostics
+# Suggestions, diagnostics & full reset
 curl "http://127.0.0.1:8000/autocomplete?query=sc"
 curl "http://127.0.0.1:8000/spellcorrect?query=mistery"
 curl "http://127.0.0.1:8000/cache/stats"
 curl "http://127.0.0.1:8000/benchmark?query=mystery"
+curl -X POST http://127.0.0.1:8000/dev/reset
 ```
 
 ---
@@ -468,7 +489,8 @@ From an earlier BooksToScrape crawl (depth 5, **924 documents**, **11,775 terms*
 ## 9. Running Locally
 
 ```powershell
-# 1. Create & activate a virtual environment (Python 3.11+ recommended)
+# 1. Create & activate a virtual environment (use standard CPython 3.10–3.13 on Windows
+#    for prebuilt wheels; MSYS2/MinGW Python lacks wheels for pydantic-core)
 python -m venv sneak_venv
 .\sneak_venv\Scripts\Activate.ps1
 
@@ -478,9 +500,15 @@ pip install -r requirements.txt
 # 3. Start the FastAPI server
 uvicorn main:app --reload
 
-# 4. Run the CLI benchmark (uses record_history=False so query_history.json is untouched)
+# 4. Open the minimal web UI or Swagger docs
+#    Web UI:       http://127.0.0.1:8000/
+#    Swagger Docs: http://127.0.0.1:8000/docs
+
+# 5. Run the CLI benchmark (uses record_history=False so query_history.json is untouched)
 python benchmark.py
 ```
+
+The frontend at [static/index.html](static/index.html) provides a search bar with debounced autocomplete, zero-result spell-correction chips, and a collapsible **Tools** panel for crawling, viewing cache stats, benchmarking the current query, and running **Reset All Data**.
 
 ---
 
@@ -488,6 +516,7 @@ python benchmark.py
 
 Understanding these deliberate simplifications helps you know when to evolve them:
 
+- **Rebuilding trie & BK-tree on startup (instead of serializing them)**: at SNEAK's scale (hundreds to a few thousand documents), rebuilding both trees from `data/query_history.json` and `data/app.db` takes milliseconds once at startup and guarantees derived structures can never drift out of sync with the sources of truth. At tens/hundreds of thousands of terms, JSON snapshots (`to_dict()` / `from_dict()`) invalidated on crawl/reset would be worth adding.
 - **Query history writes on every recorded search**: `SearchEngine._record_query()` persists `data/query_history.json` whenever `record_history=True` (including cache hits) so exact query frequencies survive restarts. For high-throughput traffic, swap this to periodic flushing or a SQLite table.
 - **Synchronous, single-threaded crawler**: `crawl()` uses blocking `requests.get()` calls and does not enforce `robots.txt` or per-host rate limits. Keep `depth` small when testing on live sites.
 - **Fixed 4-byte `uint32` postings**: `postings.bin` stores raw `uint32` values without delta or variable-byte compression. It is simple, fast to seek, and ~90% smaller than JSON—sufficient for thousands of documents.
