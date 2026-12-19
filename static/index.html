@@ -113,6 +113,7 @@
     <div class="tool-row">
       <button type="button" id="stats-btn">Cache Stats</button>
       <button type="button" id="bench-btn">Benchmark Current Query</button>
+      <button type="button" id="reset-btn">Reset All Data</button>
     </div>
 
     <pre id="tool-output" hidden></pre>
@@ -252,6 +253,20 @@
       }
       const res = await fetch(`/benchmark?query=${encodeURIComponent(q)}`);
       showTool(await res.json());
+    });
+
+    document.getElementById("reset-btn").addEventListener("click", async () => {
+      if (!confirm("Delete all crawled pages, index files, query history, and cache?")) {
+        return;
+      }
+      showTool("Resetting...");
+      const res = await fetch("/dev/reset", { method: "POST" });
+      showTool(await res.json());
+      queryInput.value = "";
+      hideSuggestions();
+      statusEl.textContent = "";
+      spellEl.innerHTML = "";
+      resultsEl.innerHTML = "";
     });
   </script>
 </body>

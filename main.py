@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from sneak.config import BASE_DIR
 from sneak.database import Base, SessionLocal, engine, get_db
-from sneak.pipeline import run_pipeline
+from sneak.pipeline import reset_all, run_pipeline
 from sneak.schemas import CrawlRequest
 from sneak.search.engine import search_engine
 
@@ -32,6 +32,12 @@ def serve_frontend():
 def crawl_site(request: CrawlRequest, db: Session = Depends(get_db)):
     summary = run_pipeline(request.url, request.depth, db)
     return {"status": "success", **summary}
+
+
+@app.post("/dev/reset")
+def reset_engine(db: Session = Depends(get_db)):
+    summary = reset_all(db)
+    return {"status": "reset", **summary}
 
 
 @app.get("/search")
