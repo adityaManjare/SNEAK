@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SNEAK Search</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      max-width: 760px;
+      margin: 40px auto;
+      padding: 0 16px;
+      color: #222;
+      line-height: 1.5;
+    }
+    h1 { margin-bottom: 4px; }
+    .subtitle { color: #666; margin-top: 0; font-size: 14px; }
+    .search-row { display: flex; gap: 8px; position: relative; }
+    input[type="text"], input[type="url"], input[type="number"] {
+      padding: 8px 10px;
+      font-size: 15px;
+      border: 1px solid #bbb;
+      border-radius: 4px;
+    }
+    #query-input { flex: 1; }
+    button {
+      padding: 8px 14px;
+      font-size: 14px;
+      border: 1px solid #999;
+      background: #f3f3f3;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    button:hover { background: #e6e6e6; }
+    #suggestions {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      right: 90px;
+      background: #fff;
+      border: 1px solid #ccc;
+      border-top: none;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: none;
+      z-index: 10;
+    }
+    #suggestions li {
+      padding: 6px 10px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    #suggestions li:hover { background: #f0f0f0; }
+    #status { color: #555; font-size: 13px; margin: 12px 0; }
+    .did-you-mean { font-size: 14px; margin: 10px 0; }
+    .chip {
+      background: none;
+      border: none;
+      color: #0645ad;
+      padding: 0 4px;
+      text-decoration: underline;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .result { margin: 18px 0; }
+    .result a { font-size: 17px; color: #1a0dab; text-decoration: none; }
+    .result a:hover { text-decoration: underline; }
+    .meta { color: #006621; font-size: 12px; margin: 2px 0; }
+    .snippet { color: #444; font-size: 14px; margin: 4px 0 0; }
+    details {
+      margin-top: 28px;
+      border-top: 1px solid #ddd;
+      padding-top: 12px;
+      font-size: 14px;
+    }
+    summary { cursor: pointer; color: #444; margin-bottom: 10px; }
+    .tool-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    .tool-row input[type="url"] { flex: 1; min-width: 240px; }
+    .tool-row input[type="number"] { width: 64px; }
+    pre {
+      background: #f6f6f6;
+      padding: 8px 10px;
+      border-radius: 4px;
+      font-size: 13px;
+      overflow-x: auto;
+    }
+  </style>
+</head>
+<body>
+  <h1>SNEAK</h1>
+  <p class="subtitle">Supports free text, Boolean (<code>AND</code> / <code>OR</code> / <code>NOT</code>), and <code>"exact phrase"</code> queries.</p>
+
+  <form id="search-form" class="search-row" autocomplete="off">
+    <input id="query-input" type="text" placeholder="Search documents..." required>
+    <button type="submit">Search</button>
+    <ul id="suggestions"></ul>
+  </form>
+
+  <div id="status"></div>
+  <div id="spellcheck" class="did-you-mean"></div>
+  <div id="results"></div>
+
+  <details>
+    <summary>Tools (Crawler, Cache Stats, Benchmark)</summary>
+
+    <form id="crawl-form" class="tool-row">
+      <input id="crawl-url" type="url" placeholder="https://books.toscrape.com/" required>
+      <input id="crawl-depth" type="number" min="1" value="1" title="BFS depth">
+      <button type="submit">Crawl</button>
+    </form>
+
+    <div class="tool-row">
+      <button type="button" id="stats-btn">Cache Stats</button>
+      <button type="button" id="bench-btn">Benchmark Current Query</button>
+    </div>
+
+    <pre id="tool-output" hidden></pre>
+  </details>
+
+  <script>
+    const queryInput = document.getElementById("query-input");
+    const suggestionsEl = document.getElementById("suggestions");
+    const statusEl = document.getElementById("status");
+    const spellEl = document.getElementById("spellcheck");
+    const resultsEl = document.getElementById("results");
+    const toolOut = document.getElementById("tool-output");
+
+    function showTool(data) {
+      toolOut.hidden = false;
+      toolOut.textContent = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+    }
+
+    function hideSuggestions() {
+      suggestionsEl.style.display = "none";
+      suggestionsEl.innerHTML = "";
+    }
+
+    async function runSearch(query) {
+      query = query.trim();
+      if (!query) return;
+      queryInput.value = query;
+      hideSuggestions();
+      spellEl.innerHTML = "";
+      resultsEl.innerHTML = "";
+      statusEl.textContent = "Searching...";
+
+      const start = performance.now();
+      const res = await fetch(`/search?query=${encodeURIComponent(query)}`);
+      const data = await res.json();
+      const elapsed = (performance.now() - start).toFixed(1);
+
+      statusEl.textContent = `${data.length} result(s) in ${elapsed} ms`;
+
+      if (data.length === 0) {
+        const spRes = await fetch(`/spellcorrect?query=${encodeURIComponent(query)}`);
+        const sp = await spRes.json();
+        if (sp.length > 0) {
+          spellEl.textContent = "Did you mean: ";
+          sp.forEach((word) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "chip";
+            btn.textContent = word;
+            btn.onclick = () => runSearch(word);
+            spellEl.appendChild(btn);
+          });
+        }
+        return;
+      }
+
+      data.forEach((doc) => {
+        const item = document.createElement("div");
+        item.className = "result";
+
+        const link = document.createElement("a");
+        link.href = doc.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = doc.title || doc.url;
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        meta.textContent = `${doc.url}  ·  doc #${doc.doc_id}  ·  score ${doc.score.toFixed(4)}`;
+
+        const snippet = document.createElement("p");
+        snippet.className = "snippet";
+        const body = doc.body || "";
+        snippet.textContent = body.length > 220 ? body.slice(0, 220) + "..." : body;
+
+        item.append(link, meta, snippet);
+        resultsEl.appendChild(item);
+      });
+    }
+
+    document.getElementById("search-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      runSearch(queryInput.value);
+    });
+
+    let acTimer;
+    queryInput.addEventListener("input", () => {
+      clearTimeout(acTimer);
+      const q = queryInput.value.trim();
+      if (!q) {
+        hideSuggestions();
+        return;
+      }
+      acTimer = setTimeout(async () => {
+        const res = await fetch(`/autocomplete?query=${encodeURIComponent(q)}`);
+        const items = await res.json();
+        suggestionsEl.innerHTML = "";
+        if (!items.length) {
+          hideSuggestions();
+          return;
+        }
+        items.forEach((text) => {
+          const li = document.createElement("li");
+          li.textContent = text;
+          li.onmousedown = () => runSearch(text);
+          suggestionsEl.appendChild(li);
+        });
+        suggestionsEl.style.display = "block";
+      }, 150);
+    });
+
+    queryInput.addEventListener("blur", () => setTimeout(hideSuggestions, 100));
+
+    document.getElementById("crawl-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const url = document.getElementById("crawl-url").value.trim();
+      const depth = Number(document.getElementById("crawl-depth").value) || 1;
+      showTool("Crawling...");
+      const res = await fetch("/dev/crawler", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, depth }),
+      });
+      showTool(await res.json());
+    });
+
+    document.getElementById("stats-btn").addEventListener("click", async () => {
+      const res = await fetch("/cache/stats");
+      showTool(await res.json());
+    });
+
+    document.getElementById("bench-btn").addEventListener("click", async () => {
+      const q = queryInput.value.trim();
+      if (!q) {
+        showTool("Enter a query first.");
+        return;
+      }
+      const res = await fetch(`/benchmark?query=${encodeURIComponent(q)}`);
+      showTool(await res.json());
+    });
+  </script>
+</body>
+</html>

@@ -2,8 +2,10 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from sneak.config import BASE_DIR
 from sneak.database import Base, SessionLocal, engine, get_db
 from sneak.pipeline import run_pipeline
 from sneak.schemas import CrawlRequest
@@ -19,6 +21,11 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="SNEAK Search Engine", lifespan=lifespan)
+
+
+@app.get("/", include_in_schema=False)
+def serve_frontend():
+    return FileResponse(BASE_DIR / "static" / "index.html")
 
 
 @app.post("/dev/crawler")
